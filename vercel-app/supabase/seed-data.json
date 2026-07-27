@@ -1,0 +1,107 @@
+{
+  "games": [
+    {
+      "id": "bagatelle-1770",
+      "canonical_title": "Bagatelle",
+      "node_type": "analog_root",
+      "release_year": 1770,
+      "developer_name": null,
+      "developer_url": null,
+      "cover_image_url": "/images/bagatelle.jpg",
+      "summary": "Juego de mesa de origen francés en el que se impulsan bolas con un taco hacia agujeros numerados protegidos por clavijas. Precursor directo del pinball mecánico.",
+      "wikidata_qid": "Q814412",
+      "aliases": [],
+      "saga_id": null,
+      "is_saga_milestone": false,
+      "status": "verified"
+    },
+    {
+      "id": "baffle-ball-1931",
+      "canonical_title": "Baffle Ball",
+      "node_type": "analog_root",
+      "release_year": 1931,
+      "developer_name": "D. Gottlieb & Co.",
+      "developer_url": "https://en.wikipedia.org/wiki/D._Gottlieb_%26_Co.",
+      "cover_image_url": "/images/baffle-ball.jpg",
+      "summary": "Primer gran éxito comercial de pinball mecánico sin flippers; populariza el uso de clavijas y resortes para desviar la trayectoria de la bola.",
+      "wikidata_qid": "Q4845935",
+      "aliases": [],
+      "saga_id": null,
+      "is_saga_milestone": false,
+      "status": "verified"
+    },
+    {
+      "id": "pong-1972",
+      "canonical_title": "Pong",
+      "node_type": "arcade",
+      "release_year": 1972,
+      "developer_name": "Atari",
+      "developer_url": "https://en.wikipedia.org/wiki/Atari",
+      "cover_image_url": "/images/pong.jpg",
+      "summary": "Videojuego de arcade que simula el tenis de mesa; su física de rebote de la pelota contra paletas y bordes se basa directamente en los ángulos de desviación del pinball.",
+      "wikidata_qid": "Q186398",
+      "aliases": [],
+      "saga_id": null,
+      "is_saga_milestone": false,
+      "status": "verified"
+    },
+    {
+      "id": "breakout-1976",
+      "canonical_title": "Breakout",
+      "node_type": "arcade",
+      "release_year": 1976,
+      "developer_name": "Atari",
+      "developer_url": "https://en.wikipedia.org/wiki/Atari",
+      "cover_image_url": "/images/breakout.jpg",
+      "summary": "Evolución de Pong en la que la pelota rebota para destruir una pared de bloques; diseñado por Steve Wozniak y Steve Jobs bajo dirección de Nolan Bushnell.",
+      "wikidata_qid": "Q908863",
+      "aliases": [
+        { "title": "ブロックくずし", "region": "JP" }
+      ],
+      "saga_id": null,
+      "is_saga_milestone": false,
+      "status": "verified"
+    }
+  ],
+
+  "connections": [
+    {
+      "predecessor_id": "bagatelle-1770",
+      "successor_id": "baffle-ball-1931",
+      "aspect": "mechanics",
+      "concepts_transmitted": ["deflection pins", "gravity-driven ball", "scoring pockets"],
+      "key_innovation": "Traducción del bagatelle de mesa a un mueble vertical de monedas con mecanismo de resorte para el lanzamiento.",
+      "trivia_note": "Baffle Ball costaba un centavo por partida y se convirtió en un fenómeno durante la Gran Depresión precisamente por su bajo coste.",
+      "creators": [
+        { "name": "David Gottlieb", "role": "Fundador/Productor", "external_url": "https://en.wikipedia.org/wiki/D._Gottlieb_%26_Co." }
+      ],
+      "status": "verified"
+    },
+    {
+      "predecessor_id": "baffle-ball-1931",
+      "successor_id": "pong-1972",
+      "aspect": "mechanics",
+      "concepts_transmitted": ["rebound angle physics", "bounded playfield"],
+      "key_innovation": "El ángulo de rebote de la bola al chocar con un objeto (clavija/paleta) se traduce a un cálculo digital simple de física 2D.",
+      "trivia_note": "Nolan Bushnell, cofundador de Atari, trabajó como operario en salones recreativos con máquinas de pinball antes de fundar la compañía.",
+      "creators": [
+        { "name": "Allan Alcorn", "role": "Programador/Diseñador", "external_url": "https://en.wikipedia.org/wiki/Allan_Alcorn" },
+        { "name": "Nolan Bushnell", "role": "Diseño de concepto", "external_url": "https://en.wikipedia.org/wiki/Nolan_Bushnell" }
+      ],
+      "status": "verified"
+    },
+    {
+      "predecessor_id": "pong-1972",
+      "successor_id": "breakout-1976",
+      "aspect": "mechanics",
+      "concepts_transmitted": ["single paddle control", "ball-brick collision", "increasing ball speed"],
+      "key_innovation": "Se invierte el objetivo: en vez de devolver la pelota a un rival, el jugador la usa para destruir una estructura de bloques.",
+      "trivia_note": "Steve Jobs subcontrató a Steve Wozniak para diseñar el hardware de Breakout en tan solo cuatro noches, según relatos posteriores de ambos.",
+      "creators": [
+        { "name": "Nolan Bushnell", "role": "Concepto original", "external_url": "https://en.wikipedia.org/wiki/Nolan_Bushnell" },
+        { "name": "Steve Wozniak", "role": "Diseño de hardware", "external_url": "https://en.wikipedia.org/wiki/Steve_Wozniak" }
+      ],
+      "status": "verified"
+    }
+  ]
+}

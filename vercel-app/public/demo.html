@@ -1,0 +1,1064 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<title>Árbol genealógico de videojuegos — demo</title>
+<style>
+  :root {
+    --bg-canvas: #12141C;
+    --surface-card: #1B1E2A;
+    --border-hairline: #2E3244;
+    --accent-amber: #E8A33D;
+    --accent-thread: #5FD4C4;
+    --accent-saga: #9B7EDE;
+    --text-primary: #EDEEF5;
+    --text-muted: #868C9F;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; background: var(--bg-canvas);
+    font-family: 'Inter', system-ui, sans-serif; overflow: hidden;
+    color: var(--text-primary);
+  }
+  #canvas {
+    position: relative; width: 100%; height: 100%; cursor: grab;
+  }
+  #canvas.dragging { cursor: grabbing; }
+  #viewport {
+    position: absolute; top: 0; left: 0; transform-origin: 0 0;
+  }
+  svg#edges {
+    position: absolute; top: -4000px; left: -4000px;
+    width: 8000px; height: 8000px; overflow: visible; pointer-events: none;
+  }
+  .edge {
+    fill: none; stroke: var(--border-hairline); stroke-width: 1.5;
+    stroke-dasharray: 4 4; transition: stroke 300ms ease, opacity 300ms ease;
+  }
+  .edge.lit {
+    stroke: var(--accent-thread); stroke-dasharray: none;
+    animation: dash-flow 900ms ease forwards;
+  }
+  @keyframes dash-flow {
+    from { stroke-dashoffset: 40; stroke-dasharray: 40; opacity: 0.2; }
+    to   { stroke-dashoffset: 0;  stroke-dasharray: 40; opacity: 1; }
+  }
+  /* Edges de saga: violeta sólido y permanente, no discontinuo — se
+     distingue a simple vista de la traza de influencia (gris, discontinua)
+     y del hilo conductor de búsqueda (teal, solo al buscar). */
+  .edge.saga {
+    stroke: var(--accent-saga); stroke-width: 2; stroke-dasharray: none;
+    animation: edge-fade-in 260ms ease;
+  }
+  @keyframes edge-fade-in { from { opacity: 0; } to { opacity: 1; } }
+  .node.saga-member { border-color: rgba(155,126,222,0.55); }
+  .node {
+    position: absolute; width: 168px; padding: 10px 12px;
+    background: var(--surface-card); border: 1px solid var(--border-hairline);
+    cursor: pointer; user-select: none;
+    transition: border-color 160ms ease, box-shadow 160ms ease, opacity 300ms ease, transform 300ms ease;
+    animation: node-in 320ms ease;
+  }
+  @keyframes node-in {
+    from { opacity: 0; transform: scale(0.85); }
+    to   { opacity: 1; transform: scale(1); }
+  }
+  .node.type-analog_root { border-radius: 999px; padding: 10px 18px; }
+  .node.type-arcade {
+    border-radius: 4px;
+    clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
+  }
+  .node.type-digital_game {
+    border-radius: 4px;
+    clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+  }
+  .node.highlighted { border-color: var(--accent-thread); box-shadow: 0 0 0 3px rgba(95,212,196,0.16); }
+  .node .year { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; color: var(--text-muted); letter-spacing: 0.4px; }
+  .node .title { font-size: 13px; font-weight: 600; margin-top: 2px; line-height: 1.25; }
+  .node .dev { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+  .node .hint {
+    position: absolute; bottom: -18px; left: 0; font-size: 10px; color: var(--text-muted);
+    opacity: 0; transition: opacity 160ms ease;
+  }
+  .node:hover .hint { opacity: 1; }
+
+  /* Nodo "colapsado" (LOD en zoom lejano): una tarjeta secundaria se
+     convierte en un punto pequeño en vez de atenuarse — el nombre solo
+     se ve al pasar el cursor (title nativo) o al hacer clic para abrirlo.
+     Se logra escalando la tarjeta completa (no reduciendo su caja), así
+     el punto queda centrado exactamente donde las líneas se conectan.
+     El factor de escala final lo combina applyCounterScale() con el
+     zoom de cámara para que el tamaño en pantalla sea siempre constante. */
+  .node.collapsed {
+    width: 168px; height: 168px; padding: 0; border-radius: 50%;
+    clip-path: none; background: var(--text-muted); border: none;
+  }
+  .node.collapsed > * { display: none; }
+  .node.collapsed:hover { background: var(--accent-thread); }
+
+  .stack {
+    position: relative; width: 168px;
+    transition: transform 200ms ease;
+  }
+  .stack .layer {
+    position: absolute; width: 100%; background: var(--surface-card);
+    border: 1px solid var(--border-hairline); border-radius: 4px;
+    clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+    padding: 10px 12px;
+  }
+  .stack .count { font-size: 11px; color: var(--accent-amber); margin-top: 2px; }
+
+  #search-bar {
+    position: absolute; top: 60px; left: 50%; transform: translateX(-50%);
+    z-index: 10; width: 320px;
+  }
+  #search-input {
+    width: 100%; padding: 10px 14px; border-radius: 8px;
+    border: 1px solid var(--border-hairline); background: var(--surface-card);
+    color: var(--text-primary); font-size: 13px; outline: none;
+  }
+  #search-input:focus { border-color: var(--accent-thread); }
+  #suggestions {
+    margin-top: 6px; background: var(--surface-card); border: 1px solid var(--border-hairline);
+    border-radius: 8px; overflow: hidden; display: none;
+  }
+  #suggestions div {
+    padding: 8px 12px; font-size: 13px; cursor: pointer;
+  }
+  #suggestions div:hover { background: #232738; }
+
+  #hud {
+    position: absolute; bottom: 16px; left: 16px; z-index: 10;
+    font-size: 11px; color: var(--text-muted); max-width: 280px; line-height: 1.5;
+  }
+
+  #overlay {
+    position: fixed; inset: 0; background: rgba(6, 7, 12, 0.55);
+    opacity: 0; pointer-events: none; transition: opacity 220ms ease; z-index: 19;
+  }
+  #overlay.open { opacity: 1; pointer-events: auto; }
+
+  #drawer {
+    position: fixed; top: 0; right: 0; height: 100%; width: 380px; max-width: 88vw;
+    background: var(--surface-card); border-left: 1px solid var(--border-hairline);
+    transform: translateX(100%); transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+    z-index: 20; overflow-y: auto; box-shadow: -12px 0 40px rgba(0,0,0,0.35);
+  }
+  #drawer.open { transform: translateX(0); }
+  #drawer .close {
+    position: absolute; top: 14px; right: 16px; cursor: pointer;
+    color: var(--text-muted); font-size: 15px; width: 28px; height: 28px;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: 6px; transition: background 140ms ease, color 140ms ease;
+  }
+  #drawer .close:hover { background: #232738; color: var(--text-primary); }
+  #drawer .cover {
+    width: 100%; height: 200px; background: linear-gradient(135deg, #232738, #171A24);
+    display: flex; align-items: center; justify-content: center;
+    color: var(--text-muted); font-family: 'JetBrains Mono', monospace; font-size: 12px;
+    border-bottom: 1px solid var(--border-hairline);
+  }
+  #drawer .body { padding: 20px 24px 32px; }
+  #drawer .drawer-year {
+    font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12px;
+    color: var(--text-muted); letter-spacing: 0.4px;
+  }
+  #drawer .drawer-title { font-size: 20px; font-weight: 700; margin-top: 4px; }
+  #drawer .drawer-dev { font-size: 13px; color: var(--text-muted); margin-top: 4px; }
+  #drawer .section { margin-top: 20px; }
+  #drawer .section h5 {
+    margin: 0 0 8px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px;
+    color: var(--text-muted); font-weight: 600;
+  }
+  #drawer .section p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--text-primary); }
+  #drawer .creator { font-size: 13px; padding: 6px 0; border-top: 1px solid var(--border-hairline); }
+  #drawer .creator:first-of-type { border-top: none; }
+  #drawer .creator .role { color: var(--text-muted); font-size: 11px; }
+
+  /* ---------- Regla temporal (sticky timeline scrubber) ---------- */
+  #ruler {
+    position: fixed; top: 0; left: 0; right: 0; height: 44px;
+    background: var(--surface-card); border-bottom: 1px solid var(--border-hairline);
+    z-index: 15; cursor: grab; overflow: hidden;
+    box-shadow: 0 1px 0 rgba(0,0,0,0.25);
+  }
+  #ruler.dragging { cursor: grabbing; }
+  #ruler-track { position: relative; width: 100%; height: 100%; }
+  .tick { position: absolute; top: 0; height: 100%; }
+  .tick-line {
+    position: absolute; top: 0; width: 1px; height: 10px;
+    background: var(--border-hairline);
+  }
+  .tick.major .tick-line { height: 16px; background: var(--accent-amber); opacity: 0.7; }
+  .tick-label {
+    position: absolute; top: 18px; left: 0; transform: translateX(-50%);
+    font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 10.5px;
+    color: var(--text-muted); white-space: nowrap; letter-spacing: 0.3px;
+  }
+  .tick.major .tick-label { color: var(--text-primary); }
+  #ruler-mode {
+    position: absolute; top: 4px; right: 12px; font-family: 'JetBrains Mono', monospace;
+    font-size: 9.5px; color: var(--text-muted); letter-spacing: 0.5px; text-transform: uppercase;
+    pointer-events: none;
+  }
+
+  /* ---------- Controles de cámara (HUD origen / reset) ---------- */
+  #camera-controls {
+    position: fixed; bottom: 16px; right: 16px; z-index: 12;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  #camera-controls button {
+    font-family: 'Inter', system-ui, sans-serif; font-size: 12px;
+    background: var(--surface-card); color: var(--text-primary);
+    border: 1px solid var(--border-hairline); border-radius: 8px;
+    padding: 9px 14px; cursor: pointer; text-align: left; white-space: nowrap;
+    transition: border-color 160ms ease, background 160ms ease;
+  }
+  #camera-controls button:hover { border-color: var(--accent-thread); background: #232738; }
+  #camera-controls button:active { transform: translateY(1px); }
+</style>
+</head>
+<body>
+
+<div id="ruler">
+  <div id="ruler-track"></div>
+  <div id="ruler-mode"></div>
+</div>
+
+<div id="canvas">
+  <div id="viewport">
+    <svg id="edges"></svg>
+  </div>
+</div>
+
+<div id="search-bar">
+  <input id="search-input" placeholder="Buscar un juego… (ej. Arkanoid, Bomberman)" autocomplete="off" />
+  <div id="suggestions"></div>
+</div>
+
+<div id="overlay"></div>
+
+<aside id="drawer">
+  <span class="close" onclick="closeDrawer()">✕</span>
+  <div class="cover" id="drawer-cover">carátula</div>
+  <div class="body">
+    <div class="drawer-year" id="drawer-year"></div>
+    <div class="drawer-title" id="drawer-title"></div>
+    <div class="drawer-dev" id="drawer-dev"></div>
+
+    <div class="section">
+      <h5>Diseñadores / creadores clave</h5>
+      <div id="drawer-creators"></div>
+    </div>
+
+    <div class="section">
+      <h5>Resumen</h5>
+      <p id="drawer-summary"></p>
+    </div>
+
+    <div class="section">
+      <h5>Contexto histórico</h5>
+      <p id="drawer-context"></p>
+    </div>
+  </div>
+</aside>
+
+<div id="hud">
+  Clic en un juego para expandir vecinos y ver su ficha · clic en un nodo pila para desplegar la saga · arrastra el lienzo o la regla superior para moverte · rueda para hacer zoom en el tiempo · cuando dos tarjetas competirían por el mismo hueco, la de menor prioridad se convierte en un punto (pasa el cursor para ver el nombre, clic para abrirla) — el tamaño de las tarjetas nunca cambia con el zoom
+</div>
+
+<div id="camera-controls">
+  <button onclick="goToOrigin()">🎯 Origen (Pong, 1972)</button>
+  <button onclick="goToOverview()">🏠 Vista general</button>
+</div>
+
+<script>
+// -----------------------------------------------------------------
+// DATOS DE PRUEBA (equivalentes a lo que devolverían /expand y /lineage
+// una vez conectados a Supabase — ver schema.sql y las Edge Functions)
+// -----------------------------------------------------------------
+
+const GAMES = {
+  "bagatelle-1770": {
+    title: "Bagatelle", year: 1770, node_type: "analog_root",
+    summary: "Juego de mesa francés donde se impulsan bolas con un taco hacia agujeros numerados protegidos por clavijas.",
+    context: "Antecedente directo del pinball mecánico: introduce la idea de una superficie inclinada, clavijas de desviación y puntuación por agujero, tres pilares que sobrevivirán casi dos siglos.",
+    creators: [],
+  },
+  "baffle-ball-1931": {
+    title: "Baffle Ball", year: 1931, developer: "D. Gottlieb & Co.", node_type: "analog_root",
+    summary: "Primer gran éxito comercial de pinball mecánico sin flippers, con resortes y clavijas para desviar la bola.",
+    context: "Costaba un centavo por partida y se convirtió en un fenómeno durante la Gran Depresión gracias a su bajo coste de entrada.",
+    creators: [{ name: "David Gottlieb", role: "Fundador / productor" }],
+  },
+  "pong-1972": {
+    title: "Pong", year: 1972, developer: "Atari", node_type: "arcade",
+    summary: "Simulación de tenis de mesa; la pelota rebota contra paletas y bordes con física de ángulos heredada del pinball.",
+    context: "Nolan Bushnell trabajó como operario de salones recreativos con máquinas de pinball antes de fundar Atari, y trasladó esa intuición física al circuito digital.",
+    creators: [
+      { name: "Allan Alcorn", role: "Programador / diseñador" },
+      { name: "Nolan Bushnell", role: "Diseño de concepto" },
+    ],
+  },
+  "breakout-1976": {
+    title: "Breakout", year: 1976, developer: "Atari", node_type: "arcade",
+    summary: "Evolución de Pong en la que la pelota rebota para destruir una pared de bloques.",
+    context: "Steve Jobs subcontrató a Steve Wozniak para diseñar el hardware en solo cuatro noches, según relatos posteriores de ambos.",
+    creators: [
+      { name: "Nolan Bushnell", role: "Concepto original" },
+      { name: "Steve Wozniak", role: "Diseño de hardware" },
+    ],
+  },
+  "arkanoid-1986": {
+    title: "Arkanoid", year: 1986, developer: "Taito", node_type: "digital_game",
+    summary: "Populariza los power-ups y patrones de bloques por nivel dentro del género 'breakout-like'.",
+    context: "Definió la plantilla que seguirían décadas de clones y homenajes, consolidando 'breakout-like' como género propio.",
+    creators: [{ name: "Akira Fujita", role: "Diseñador principal" }],
+  },
+  "warlords-1980": {
+    title: "Warlords", year: 1980, developer: "Atari", node_type: "arcade",
+    summary: "Hasta 4 jugadores defienden un fuerte de esquina usando la misma física de rebote de Breakout.",
+    context: "Uno de los primeros títulos competitivos de 4 jugadores simultáneos en arcade.",
+    creators: [{ name: "Atari Design Team", role: "Diseño" }],
+  },
+  "hide-and-seek-root": {
+    title: "Escondite / persecución", year: null, node_type: "analog_root",
+    summary: "Juegos tradicionales de persecución con roles asimétricos: alguien persigue, alguien escapa.",
+    context: "Precursor conceptual de todo videojuego de laberinto con roles asimétricos entre perseguidor y perseguido.",
+    creators: [],
+  },
+  "pac-man-1980": {
+    title: "Pac-Man", year: 1980, developer: "Namco", node_type: "arcade",
+    summary: "Persecución en laberinto donde el jugador come puntos mientras evita a cuatro fantasmas con IA propia.",
+    context: "Toru Iwatani buscó deliberadamente un diseño no violento para atraer a un público más amplio, incluidas mujeres, en los salones recreativos de la época.",
+    creators: [{ name: "Toru Iwatani", role: "Diseñador principal" }],
+  },
+  "bomberman-1983": {
+    title: "Bomberman", year: 1983, developer: "Hudson Soft", node_type: "digital_game",
+    summary: "Coloca bombas para destruir muros y enemigos en un escenario cuadriculado visto desde arriba.",
+    context: "Adapta la vista cenital y el movimiento en rejilla de Pac-Man a un género de puzle/acción distinto.",
+    creators: [{ name: "Shinichi Nakamoto", role: "Diseñador" }],
+  },
+
+  // --- Entregas de la saga Pac-Man (se revelan al abrir el nodo pila) ---
+  "ms-pacman-1982": {
+    title: "Ms. Pac-Man", year: 1982, developer: "General Computer Corp.", node_type: "digital_game",
+    summary: "Añade nuevos laberintos, fantasmas más impredecibles y un personaje protagonista femenino.",
+    context: "Superó en popularidad al Pac-Man original en Norteamérica y es considerada por muchos la mejor entrega de la saga.",
+    creators: [{ name: "General Computer Corporation", role: "Desarrollo" }],
+  },
+  "pac-land-1984": {
+    title: "Pac-Land", year: 1984, developer: "Namco", node_type: "digital_game",
+    summary: "Transforma la fórmula en un plataformas de desplazamiento lateral.",
+    context: "Su estética influyó directamente en el diseño visual del Green Hill Zone de Sonic the Hedgehog años más tarde.",
+    creators: [{ name: "Namco", role: "Desarrollo" }],
+  },
+  "pac-mania-1987": {
+    title: "Pac-Mania", year: 1987, developer: "Namco", node_type: "digital_game",
+    summary: "Introduce una perspectiva isométrica en 3D y la capacidad de saltar sobre los fantasmas.",
+    context: "Uno de los primeros intentos de trasladar un clásico 2D a una pseudo-3D isométrica sin perder su jugabilidad original.",
+    creators: [{ name: "Namco", role: "Desarrollo" }],
+  },
+  "pac-man-2-1993": {
+    title: "Pac-Man 2: The New Adventures", year: 1993, developer: "Namco", node_type: "digital_game",
+    summary: "Abandona el laberinto por una aventura narrativa de apuntar-y-hacer-clic.",
+    context: "El experimento más radical de la saga: Pac-Man deja de moverse directamente y pasa a ser guiado por el jugador con objetos.",
+    creators: [{ name: "Namco", role: "Desarrollo" }],
+  },
+};
+
+const SAGA_STACK = {
+  id: "stack-pacman",
+  sagaName: "Pac-Man (secuelas)",
+  yearRange: "1982–1993",
+  count: 4,
+  memberIds: ["ms-pacman-1982", "pac-land-1984", "pac-mania-1987", "pac-man-2-1993"],
+};
+
+// predecessor -> successor
+const CONNECTIONS = [
+  { from: "bagatelle-1770", to: "baffle-ball-1931", aspect: "Mecánicas", note: "Clavijas de desviación y agujeros de puntuación" },
+  { from: "baffle-ball-1931", to: "pong-1972", aspect: "Mecánicas", note: "Ángulo de rebote traducido a física digital" },
+  { from: "pong-1972", to: "breakout-1976", aspect: "Mecánicas", note: "Control de una sola paleta, colisión con bloques" },
+  { from: "breakout-1976", to: "arkanoid-1986", aspect: "Diseño de niveles", note: "Power-ups y patrones de bloques por nivel" },
+  { from: "breakout-1976", to: "warlords-1980", aspect: "Mecánicas", note: "Defensa de un fuerte con la misma física de rebote" },
+  { from: "hide-and-seek-root", to: "pac-man-1980", aspect: "Diseño de niveles", note: "Persecución en laberinto con roles asimétricos" },
+  { from: "pac-man-1980", to: "bomberman-1983", aspect: "UI/UX", note: "Vista cenital de laberinto y movimiento en rejilla" },
+  { from: "pac-man-1980", to: "stack-pacman", aspect: "Narrativa", note: "Secuelas directas de la franquicia" },
+  // arcos internos de la saga: mismo color distintivo (--accent-saga), no de circuito
+  { from: "stack-pacman", to: "ms-pacman-1982", aspect: "saga", note: "Entrega de la saga" },
+  { from: "stack-pacman", to: "pac-land-1984", aspect: "saga", note: "Entrega de la saga" },
+  { from: "stack-pacman", to: "pac-mania-1987", aspect: "saga", note: "Entrega de la saga" },
+  { from: "stack-pacman", to: "pac-man-2-1993", aspect: "saga", note: "Entrega de la saga" },
+];
+
+// Nodos visibles al cargar ("columna vertebral"): todo excepto arkanoid,
+// warlords y bomberman, que aparecen al expandir su predecesor.
+const BACKBONE = [
+  "bagatelle-1770", "baffle-ball-1931", "pong-1972", "breakout-1976",
+  "hide-and-seek-root", "pac-man-1980", "stack-pacman",
+];
+
+// Juegos "hito": siempre visibles en zoom lejano (LOD), junto con el
+// hilo conductor del juego seleccionado en ese momento.
+const MILESTONE_IDS = new Set([
+  "bagatelle-1770", "baffle-ball-1931", "pong-1972", "breakout-1976",
+  "hide-and-seek-root", "pac-man-1980",
+]);
+
+// -----------------------------------------------------------------
+// LAYOUT: el eje X sigue siendo el AÑO REAL (línea de tiempo). El eje Y
+// ahora tiene sentido semántico por "soporte físico": tres bandas fijas,
+// de arriba abajo, en el orden en que la tecnología fue apareciendo:
+//   1. analog_root  → raíces analógicas (de donde nace todo)
+//   2. arcade       → recreativas / electromecánicas
+//   3. digital_game → PC y consola (incluida la saga apilada)
+// Dentro de cada banda se sigue aplicando lane-packing (evita que dos
+// tarjetas del MISMO tipo y años cercanos se solapen), pero los carriles
+// de una banda nunca invaden el espacio Y de otra.
+// -----------------------------------------------------------------
+
+const allIds = [...Object.keys(GAMES), SAGA_STACK.id];
+
+// Año de layout: el real si existe; una estimación editorial para raíces
+// sin fecha exacta; el inicio del rango para el nodo pila de saga.
+const LAYOUT_YEAR_OVERRIDES = { "hide-and-seek-root": 1700 };
+function layoutYearOf(id) {
+  if (id === SAGA_STACK.id) return parseInt(SAGA_STACK.yearRange.split(/[–-]/)[0], 10);
+  if (LAYOUT_YEAR_OVERRIDES[id] !== undefined) return LAYOUT_YEAR_OVERRIDES[id];
+  return GAMES[id]?.year ?? 2000;
+}
+
+const BASE_PPY = 22;  // píxeles por año a scale = 1 (referencia real para la regla)
+const PAD_LEFT = 80;
+const MIN_YEAR = Math.min(...allIds.map(layoutYearOf)) - 5;
+const MAX_YEAR = 2026; // límite derecho del eje temporal: la actualidad, no el último dato cargado
+
+function timeToX(year) {
+  return (year - MIN_YEAR) * BASE_PPY + PAD_LEFT;
+}
+
+const MIN_X_GAP = 240;         // distancia horizontal mínima entre nodos de un mismo carril
+const ROW_GAP = 150;           // separación vertical entre carriles de una misma banda
+const BAND_GAP = 90;           // aire extra entre una banda y la siguiente
+
+// El nodo pila de saga no tiene node_type propio: hereda la banda de
+// las entregas que agrupa (todas digital_game en este dataset).
+function bandOf(id) {
+  if (id === SAGA_STACK.id) return "digital_game";
+  return GAMES[id]?.node_type ?? "digital_game";
+}
+
+const BAND_ORDER = ["analog_root", "arcade", "digital_game"];
+const BAND_LABELS = {
+  analog_root: "Raíces analógicas",
+  arcade: "Recreativas / electromecánico",
+  digital_game: "Digital (PC / consola)",
+};
+
+const positions = {};
+const bandRanges = {}; // { [bandType]: {top, bottom, label} } — útil para depurar o dibujar guías
+let cursorY = 70;
+
+BAND_ORDER.forEach((bandType) => {
+  const idsInBand = allIds.filter((id) => bandOf(id) === bandType);
+  const laneLastX = [];
+
+  idsInBand
+    .sort((a, b) => layoutYearOf(a) - layoutYearOf(b))
+    .forEach((id) => {
+      const x = timeToX(layoutYearOf(id));
+      let lane = laneLastX.findIndex((lastX) => x - lastX >= MIN_X_GAP);
+      if (lane === -1) {
+        lane = laneLastX.length;
+        laneLastX.push(-Infinity);
+      }
+      laneLastX[lane] = x;
+      positions[id] = { x, y: cursorY + lane * ROW_GAP };
+    });
+
+  const lanesUsed = Math.max(1, laneLastX.length);
+  const bandHeight = lanesUsed * ROW_GAP;
+  bandRanges[bandType] = { top: cursorY, bottom: cursorY + bandHeight, label: BAND_LABELS[bandType] };
+  cursorY += bandHeight + BAND_GAP;
+});
+
+// -----------------------------------------------------------------
+// LÍMITES DE CÁMARA (CAMERA BOUNDING)
+// El mundo va del año MIN_YEAR (un poco antes del nodo más antiguo) al
+// año MAX_YEAR (la actualidad), y verticalmente de la primera a la
+// última banda. CAMERA_PADDING evita que la cámara choque en seco
+// contra el borde justo cuando el último nodo toca el límite.
+// -----------------------------------------------------------------
+
+const CAMERA_PADDING = 260;
+const WORLD_MIN_X = timeToX(1700) - CAMERA_PADDING;
+const WORLD_MAX_X = timeToX(MAX_YEAR) + CAMERA_PADDING;
+const WORLD_MIN_Y = -CAMERA_PADDING;
+const WORLD_MAX_Y = cursorY + CAMERA_PADDING;
+
+// -----------------------------------------------------------------
+// ESTADO
+// -----------------------------------------------------------------
+
+let visible = new Set(BACKBONE);
+let scale = 1, tx = 0, ty = 0;
+let dragging = false, lastX = 0, lastY = 0;
+let currentLineageIds = []; // hilo conductor "activo" para el LOD
+
+const viewport = document.getElementById("viewport");
+const edgesSvg = document.getElementById("edges");
+const canvas = document.getElementById("canvas");
+const ruler = document.getElementById("ruler");
+const rulerTrack = document.getElementById("ruler-track");
+const rulerMode = document.getElementById("ruler-mode");
+
+// Restringe tx/ty para que la cámara nunca muestre "vacío" más allá de
+// los límites del mundo. Si el contenido cabe entero en la ventana (muy
+// alejado), se centra en vez de forzar un tope arbitrario.
+function clampCamera() {
+  const viewWidth = canvas.clientWidth / scale;
+  const viewHeight = canvas.clientHeight / scale;
+  const worldWidth = WORLD_MAX_X - WORLD_MIN_X;
+  const worldHeight = WORLD_MAX_Y - WORLD_MIN_Y;
+
+  if (viewWidth >= worldWidth) {
+    tx = (canvas.clientWidth - worldWidth * scale) / 2 - WORLD_MIN_X * scale;
+  } else {
+    const minTx = canvas.clientWidth - WORLD_MAX_X * scale;
+    const maxTx = -WORLD_MIN_X * scale;
+    tx = Math.min(maxTx, Math.max(minTx, tx));
+  }
+
+  if (viewHeight >= worldHeight) {
+    ty = (canvas.clientHeight - worldHeight * scale) / 2 - WORLD_MIN_Y * scale;
+  } else {
+    const minTy = canvas.clientHeight - WORLD_MAX_Y * scale;
+    const maxTy = -WORLD_MIN_Y * scale;
+    ty = Math.min(maxTy, Math.max(minTy, ty));
+  }
+}
+
+function applyTransform() {
+  clampCamera();
+  viewport.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+  renderRuler();
+}
+
+function nodeCenter(id) {
+  const p = positions[id];
+  return { x: p.x + 84, y: p.y + 35 };
+}
+
+// -----------------------------------------------------------------
+// RENDER
+// -----------------------------------------------------------------
+
+function render() {
+  viewport.querySelectorAll(".node, .stack").forEach((el) => el.remove());
+  edgesSvg.innerHTML = "";
+
+  // edges: solo entre nodos visibles
+  CONNECTIONS.forEach((c) => {
+    if (!visible.has(c.from) || !visible.has(c.to)) return;
+    const a = nodeCenter(c.from), b = nodeCenter(c.to);
+    const midX = (a.x + b.x) / 2;
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute(
+      "d",
+      `M ${a.x + 4000} ${a.y + 4000} C ${midX + 4000} ${a.y + 4000}, ${midX + 4000} ${b.y + 4000}, ${b.x + 4000} ${b.y + 4000}`
+    );
+    path.classList.add("edge");
+    if (c.aspect === "saga") path.classList.add("saga");
+    path.dataset.from = c.from;
+    path.dataset.to = c.to;
+    edgesSvg.appendChild(path);
+  });
+
+  visible.forEach((id) => {
+    if (id === SAGA_STACK.id) {
+      viewport.appendChild(renderStackNode());
+    } else {
+      viewport.appendChild(renderGameNode(id));
+    }
+  });
+
+  applyLOD();
+}
+
+function renderGameNode(id) {
+  const g = GAMES[id];
+  const p = positions[id];
+  const el = document.createElement("div");
+  const isSagaMember = SAGA_STACK.memberIds.includes(id);
+  el.className = `node type-${g.node_type}${isSagaMember ? " saga-member" : ""}`;
+  el.dataset.id = id;
+  el.title = `${g.title}${g.year ? ` (${g.year})` : ""}`;
+  el.style.left = p.x + "px";
+  el.style.top = p.y + "px";
+  el.innerHTML = `
+    <div class="year">${g.year ?? "—"}</div>
+    <div class="title">${g.title}</div>
+    ${g.developer ? `<div class="dev">${g.developer}</div>` : ""}
+    <div class="hint">clic para expandir / ver ficha</div>
+  `;
+  el.onclick = () => { expandNode(id); openDrawer(id); setActiveSelection(id); };
+  return el;
+}
+
+function renderStackNode() {
+  const p = positions[SAGA_STACK.id];
+  const wrap = document.createElement("div");
+  wrap.className = "stack";
+  wrap.dataset.id = SAGA_STACK.id;
+  wrap.style.left = p.x + "px";
+  wrap.style.top = p.y + "px";
+  [2, 1, 0].forEach((offset) => {
+    const layer = document.createElement("div");
+    layer.className = "layer";
+    layer.style.top = offset * 4 + "px";
+    layer.style.left = offset * 4 + "px";
+    layer.style.zIndex = 3 - offset;
+    if (offset === 0) {
+      const open = SAGA_STACK.memberIds.some((id) => visible.has(id));
+      layer.innerHTML = `
+        <div class="year">${SAGA_STACK.yearRange}</div>
+        <div class="title">${SAGA_STACK.sagaName}</div>
+        <div class="count">${open ? "▲ colapsar" : `${SAGA_STACK.count} entregas ↗`}</div>
+      `;
+      layer.onclick = () => toggleSagaMembers();
+    }
+    wrap.appendChild(layer);
+  });
+  return wrap;
+}
+
+// -----------------------------------------------------------------
+// NIEBLA DE GUERRA: expandir un nodo revela sus vecinos directos
+// -----------------------------------------------------------------
+
+function expandNode(id) {
+  const neighbors = CONNECTIONS.filter((c) => c.from === id || c.to === id)
+    .map((c) => (c.from === id ? c.to : c.from));
+  const before = visible.size;
+  neighbors.forEach((n) => visible.add(n));
+  if (visible.size !== before) render();
+}
+
+// -----------------------------------------------------------------
+// DESPLIEGUE DE SAGA EN EL LIENZO: al abrir el nodo pila, sus entregas
+// aparecen como tarjetas reales conectadas con el color --accent-saga,
+// en vez de una lista de texto aparte.
+// -----------------------------------------------------------------
+
+function toggleSagaMembers() {
+  const anyVisible = SAGA_STACK.memberIds.some((id) => visible.has(id));
+  if (anyVisible) {
+    SAGA_STACK.memberIds.forEach((id) => visible.delete(id));
+  } else {
+    SAGA_STACK.memberIds.forEach((id) => visible.add(id));
+  }
+  render();
+}
+
+// -----------------------------------------------------------------
+// DRAWER LATERAL DE DETALLES
+// -----------------------------------------------------------------
+
+const drawerEl = document.getElementById("drawer");
+const overlayEl = document.getElementById("overlay");
+
+function openDrawer(id) {
+  const g = GAMES[id];
+  if (!g) return;
+
+  document.getElementById("drawer-year").textContent = g.year ?? "Fecha incierta";
+  document.getElementById("drawer-title").textContent = g.title;
+  document.getElementById("drawer-dev").textContent = g.developer ?? "Origen anónimo / popular";
+  document.getElementById("drawer-cover").textContent = g.title;
+
+  const creatorsEl = document.getElementById("drawer-creators");
+  creatorsEl.innerHTML = g.creators && g.creators.length
+    ? g.creators.map((c) => `<div class="creator">${c.name}<div class="role">${c.role}</div></div>`).join("")
+    : `<div class="creator" style="color: var(--text-muted)">No hay creadores individuales documentados.</div>`;
+
+  document.getElementById("drawer-summary").textContent = g.summary ?? "";
+  document.getElementById("drawer-context").textContent = g.context ?? "";
+
+  drawerEl.classList.add("open");
+  overlayEl.classList.add("open");
+}
+
+function closeDrawer() {
+  drawerEl.classList.remove("open");
+  overlayEl.classList.remove("open");
+}
+
+overlayEl.addEventListener("click", closeDrawer);
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeDrawer();
+});
+
+// -----------------------------------------------------------------
+// BÚSQUEDA + HILO CONDUCTOR (equivalente a /lineage)
+// -----------------------------------------------------------------
+
+function getLineage(targetId) {
+  const chain = [targetId];
+  let current = targetId;
+  while (true) {
+    const pred = CONNECTIONS.find((c) => c.to === current);
+    if (!pred) break;
+    chain.unshift(pred.from);
+    current = pred.from;
+  }
+  return chain;
+}
+
+function fitViewTo(ids) {
+  const pts = ids.map(nodeCenter);
+  const minX = Math.min(...pts.map((p) => p.x)) - 100;
+  const maxX = Math.max(...pts.map((p) => p.x)) + 100;
+  const minY = Math.min(...pts.map((p) => p.y)) - 80;
+  const maxY = Math.max(...pts.map((p) => p.y)) + 80;
+  const w = maxX - minX, h = maxY - minY;
+  const targetScale = Math.min(canvas.clientWidth / w, canvas.clientHeight / h, 1.2);
+  scale = targetScale;
+  tx = -minX * scale + (canvas.clientWidth - w * scale) / 2;
+  ty = -minY * scale + (canvas.clientHeight - h * scale) / 2;
+  viewport.style.transition = "transform 700ms cubic-bezier(0.22, 1, 0.36, 1)";
+  applyTransform();
+  applyLOD();
+  setTimeout(() => (viewport.style.transition = ""), 720);
+}
+
+// Vuela la cámara a un punto del mundo con una escala concreta —
+// clampCamera() (dentro de applyTransform) se encarga de no salirse
+// de los límites aunque el punto esté cerca de un borde.
+function flyTo(targetScale, worldX, worldY) {
+  scale = targetScale;
+  tx = canvas.clientWidth / 2 - worldX * scale;
+  ty = canvas.clientHeight / 2 - worldY * scale;
+  viewport.style.transition = "transform 700ms cubic-bezier(0.22, 1, 0.36, 1)";
+  applyTransform();
+  applyLOD();
+  setTimeout(() => (viewport.style.transition = ""), 720);
+}
+
+// Botón "🎯 Origen (Pong, 1972)": revela el nodo si hiciera falta y
+// centra la cámara sobre él con un zoom cómodo de lectura.
+function goToOrigin() {
+  const id = "pong-1972";
+  if (!visible.has(id)) {
+    visible.add(id);
+    render();
+  }
+  const c = nodeCenter(id);
+  flyTo(Math.max(scale, 1.15), c.x, c.y);
+}
+
+// Botón "🏠 Vista general": restaura la vista inicial sobre la columna
+// vertebral, igual que al cargar la página.
+function goToOverview() {
+  fitViewTo(BACKBONE);
+}
+
+function setActiveSelection(id) {
+  // Registra el hilo conductor del juego "seleccionado" para que el
+  // filtrado LOD lo mantenga visible aunque no sea un hito, sin mover
+  // la cámara ni animar nada (eso solo ocurre en la búsqueda explícita).
+  currentLineageIds = getLineage(id);
+  applyLOD();
+}
+
+function highlightLineage(targetId) {
+  const lineage = getLineage(targetId);
+  currentLineageIds = lineage;
+  lineage.forEach((id) => visible.add(id));
+  render();
+
+  document.querySelectorAll(".node").forEach((el) => el.classList.remove("highlighted"));
+
+  // marcar nodos resaltados
+  requestAnimationFrame(() => {
+    lineage.forEach((id) => {
+      const el = viewport.querySelector(`.node[data-id="${id}"]`);
+      if (el) el.classList.add("highlighted");
+    });
+
+    // encender las trazas en cascada, de raíz a destino
+    const edgeEls = [...edgesSvg.querySelectorAll(".edge")];
+    let delay = 0;
+    for (let i = 0; i < lineage.length - 1; i++) {
+      const from = lineage[i], to = lineage[i + 1];
+      const edge = edgeEls.find((e) => e.dataset.from === from && e.dataset.to === to);
+      if (edge) {
+        setTimeout(() => edge.classList.add("lit"), delay);
+        delay += 180;
+      }
+    }
+  });
+
+  fitViewTo(lineage);
+}
+
+const input = document.getElementById("search-input");
+const suggestionsBox = document.getElementById("suggestions");
+
+input.addEventListener("input", () => {
+  const term = input.value.trim().toLowerCase();
+  suggestionsBox.innerHTML = "";
+  if (!term) { suggestionsBox.style.display = "none"; return; }
+  const matches = Object.entries(GAMES)
+    .filter(([, g]) => g.title.toLowerCase().includes(term))
+    .slice(0, 6);
+  if (matches.length === 0) { suggestionsBox.style.display = "none"; return; }
+  matches.forEach(([id, g]) => {
+    const div = document.createElement("div");
+    div.textContent = `${g.title} (${g.year ?? "—"})`;
+    div.onclick = () => {
+      input.value = g.title;
+      suggestionsBox.style.display = "none";
+      highlightLineage(id);
+    };
+    suggestionsBox.appendChild(div);
+  });
+  suggestionsBox.style.display = "block";
+});
+
+// -----------------------------------------------------------------
+// LOD (LEVEL OF DETAIL) POR COLISIÓN REAL, no por un umbral de zoom fijo.
+//
+// En cada cambio de escala se recalcula, en espacio de pantalla, qué
+// tarjetas caben sin solaparse. La "importancia" (hito / hilo activo /
+// nodo pila) solo decide quién gana el hueco cuando dos tarjetas
+// compiten por el mismo espacio — no es la razón de colapsar, es el
+// criterio de desempate. El resto se colapsa en un punto (clicable, con
+// tooltip nativo), sea cual sea el nivel de zoom.
+//
+// TAMAÑO CONSTANTE EN PANTALLA: cada nodo aplica su propia "contraescala"
+// (1 / scale) para anular el zoom del lienzo — así el tamaño de una
+// tarjeta o de un punto nunca cambia, solo la distancia entre nodos.
+// -----------------------------------------------------------------
+
+const COLLAPSED_VISUAL_SCALE = 12 / 168; // ⌀12px de punto sobre una caja de 168px
+const CARD_FOOTPRINT = { w: 168, h: 88 }; // huella aproximada de una tarjeta en pantalla
+const MIN_SCREEN_GAP = 20;                // aire mínimo extra entre dos tarjetas
+
+function priorityOf(id) {
+  // 0 = intocable (nodo pila, hito o parte del hilo activo) · 1 = el resto.
+  // Es solo un desempate: si dos nodos de prioridad 0 compitieran por el
+  // mismo hueco, el segundo en orden también colapsaría — nunca se
+  // permite un solape real, pase lo que pase.
+  if (MILESTONE_IDS.has(id) || currentLineageIds.includes(id)) return 0;
+  return 1;
+}
+
+function screenPos(id) {
+  const p = positions[id];
+  return { x: p.x * scale + tx, y: p.y * scale + ty };
+}
+
+function boxesOverlap(a, b) {
+  return !(
+    a.x + CARD_FOOTPRINT.w + MIN_SCREEN_GAP <= b.x ||
+    b.x + CARD_FOOTPRINT.w + MIN_SCREEN_GAP <= a.x ||
+    a.y + CARD_FOOTPRINT.h + MIN_SCREEN_GAP <= b.y ||
+    b.y + CARD_FOOTPRINT.h + MIN_SCREEN_GAP <= a.y
+  );
+}
+
+// Recorre los nodos visibles de más a menos prioritarios (y, dentro de
+// la misma prioridad, de izquierda a derecha para un resultado estable)
+// reservando su hueco en pantalla; el que no encuentra hueco libre
+// colapsa. El nodo pila siempre reserva espacio pero nunca colapsa —ya
+// es en sí mismo una agregación de baja densidad—.
+function computeCollapsedSet() {
+  const ordered = [...visible].sort((a, b) => {
+    const pa = priorityOf(a), pb = priorityOf(b);
+    if (pa !== pb) return pa - pb;
+    return positions[a].x - positions[b].x;
+  });
+
+  const kept = [];
+  const collapsed = new Set();
+
+  ordered.forEach((id) => {
+    const box = screenPos(id);
+    const overlapsKept = kept.some((k) => boxesOverlap(box, k.box));
+    if (overlapsKept && id !== SAGA_STACK.id) {
+      collapsed.add(id);
+    } else {
+      kept.push({ id, box });
+    }
+  });
+
+  return collapsed;
+}
+
+function applyLOD() {
+  const counter = 1 / scale;
+  const collapsedSet = computeCollapsedSet();
+
+  viewport.querySelectorAll(".node").forEach((el) => {
+    const id = el.dataset.id;
+    const collapse = collapsedSet.has(id);
+    el.classList.toggle("collapsed", collapse);
+    el.style.transform = `scale(${counter * (collapse ? COLLAPSED_VISUAL_SCALE : 1)})`;
+  });
+
+  viewport.querySelectorAll(".stack").forEach((el) => {
+    el.style.transform = `scale(${counter})`; // el nodo pila nunca colapsa
+  });
+
+  edgesSvg.querySelectorAll(".edge").forEach((el) => {
+    const faded = collapsedSet.has(el.dataset.from) || collapsedSet.has(el.dataset.to);
+    el.style.opacity = faded ? "0.15" : "";
+  });
+}
+
+// -----------------------------------------------------------------
+// REGLA TEMPORAL (STICKY TIMELINE SCRUBBER)
+// Granularidad adaptativa: décadas (<0.5) · años (0.5–2.0) · trimestres (>2.0)
+// -----------------------------------------------------------------
+
+function screenXForYear(year) {
+  return timeToX(year) * scale + tx;
+}
+
+// Redondea `raw` al siguiente "número bonito" (1, 2, 5, 10, 20, 50...)
+// para que el paso entre marcas nunca quede en valores como "7" o "23".
+function niceStep(raw) {
+  if (raw <= 0) return 1;
+  const magnitude = Math.pow(10, Math.floor(Math.log10(raw)));
+  const normalized = raw / magnitude;
+  let niceNormalized;
+  if (normalized <= 1) niceNormalized = 1;
+  else if (normalized <= 2) niceNormalized = 2;
+  else if (normalized <= 5) niceNormalized = 5;
+  else niceNormalized = 10;
+  return niceNormalized * magnitude;
+}
+
+function renderRuler() {
+  rulerTrack.innerHTML = "";
+
+  const leftYear = (-tx / scale - PAD_LEFT) / BASE_PPY + MIN_YEAR;
+  const rightYear = ((canvas.clientWidth - tx) / scale - PAD_LEFT) / BASE_PPY + MIN_YEAR;
+  const effectivePPY = BASE_PPY * scale; // píxeles por año en pantalla, en tiempo real
+  const minLabelWidth = 60; // ancho mínimo por etiqueta para que no se amontonen
+
+  let step, isQuarter = false, granularityLabel;
+
+  if (scale > 2.0) {
+    // Trimestres: se trabaja en unidades de 0.25 año y se redondea el
+    // número de trimestres necesario para respetar minLabelWidth.
+    const ppyQuarter = effectivePPY * 0.25;
+    const rawQuarters = minLabelWidth / ppyQuarter;
+    step = niceStep(Math.max(1, rawQuarters)) * 0.25;
+    isQuarter = true;
+    granularityLabel = "trimestres";
+  } else if (scale < 0.5) {
+    // Décadas: el paso nunca baja de 10 años, y crece si aún así no cabe.
+    const rawYears = minLabelWidth / effectivePPY;
+    step = Math.max(10, niceStep(rawYears));
+    granularityLabel = "décadas";
+  } else {
+    // Años individuales, con el paso mínimo que respete minLabelWidth.
+    const rawYears = minLabelWidth / effectivePPY;
+    step = niceStep(rawYears);
+    granularityLabel = "años";
+  }
+  rulerMode.textContent = granularityLabel;
+
+  const start = Math.floor(leftYear / step) * step;
+  for (let y = start; y <= rightYear + step; y += step) {
+    const x = screenXForYear(y);
+    if (x < -80 || x > canvas.clientWidth + 80) continue;
+
+    const wholeYear = Math.round(y);
+    const isMajor = isQuarter
+      ? Math.abs(y - wholeYear) < 1e-6
+      : step >= 10
+      ? wholeYear % (step * 5) === 0
+      : wholeYear % (step * 10 || 10) === 0;
+
+    const tick = document.createElement("div");
+    tick.className = `tick${isMajor ? " major" : ""}`;
+    tick.style.left = x + "px";
+
+    let label;
+    if (isQuarter) {
+      const flooredYear = Math.floor(y + 1e-6);
+      const q = Math.round((y - flooredYear) * 4) + 1;
+      label = Math.abs(y - flooredYear) < 1e-6 ? `${flooredYear}` : `Q${q} '${String(flooredYear).slice(-2)}`;
+    } else {
+      label = String(wholeYear);
+    }
+
+    tick.innerHTML = `<div class="tick-line"></div><div class="tick-label">${label}</div>`;
+    rulerTrack.appendChild(tick);
+  }
+}
+
+// Arrastrar la propia regla viaja horizontalmente por los años (no toca ty).
+let rulerDragging = false, rulerLastX = 0;
+ruler.addEventListener("mousedown", (e) => {
+  rulerDragging = true; rulerLastX = e.clientX;
+  ruler.classList.add("dragging");
+});
+window.addEventListener("mousemove", (e) => {
+  if (!rulerDragging) return;
+  tx += e.clientX - rulerLastX;
+  rulerLastX = e.clientX;
+  applyTransform();
+});
+window.addEventListener("mouseup", () => {
+  rulerDragging = false;
+  ruler.classList.remove("dragging");
+});
+
+// -----------------------------------------------------------------
+// PAN & ZOOM
+// -----------------------------------------------------------------
+
+canvas.addEventListener("mousedown", (e) => {
+  if (e.target.closest(".node, .stack, #search-bar, #drawer, #overlay, #ruler")) return;
+  dragging = true; lastX = e.clientX; lastY = e.clientY;
+  canvas.classList.add("dragging");
+});
+window.addEventListener("mousemove", (e) => {
+  if (!dragging) return;
+  tx += e.clientX - lastX; ty += e.clientY - lastY;
+  lastX = e.clientX; lastY = e.clientY;
+  applyTransform();
+});
+window.addEventListener("mouseup", () => { dragging = false; canvas.classList.remove("dragging"); });
+
+canvas.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  // La rueda estira/encoge el eje temporal: al variar `scale`, los
+  // píxeles-por-año efectivos (BASE_PPY * scale) cambian en tiempo real,
+  // y con ellos la granularidad de la regla (décadas/años/trimestres).
+  const delta = -e.deltaY * 0.0015;
+  const newScale = Math.min(4, Math.max(0.15, scale * (1 + delta)));
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  tx = mx - ((mx - tx) / scale) * newScale;
+  ty = my - ((my - ty) / scale) * newScale;
+  scale = newScale;
+  applyTransform();
+  applyLOD();
+}, { passive: false });
+
+// -----------------------------------------------------------------
+// INIT
+// -----------------------------------------------------------------
+
+render();
+// centrar el árbol inicial en el viewport
+requestAnimationFrame(() => fitViewTo(BACKBONE));
+</script>
+
+</body>
+</html>
